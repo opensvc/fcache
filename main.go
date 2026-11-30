@@ -72,8 +72,41 @@ func Output(o Outputter, sig string, dir string, lockDuration time.Duration, loc
 	if err != nil {
 		return nil, err
 	}
-	err = os.WriteFile(outfile, out, 0600)
+	err = writeFileAtomic(outfile, out, 0600)
 	return out, err
+}
+
+// writeFileAtomic writes data to the file name, through a temporary file of
+// its directory renamed to name: a reader finds the whole data or no file,
+// never a part of it, and a write failing or interrupted, as by a process
+// killed or a filesystem full, leaves no part of it at name to be taken for
+// a cached output. A temporary file left by a process killed is not a cache
+// file, and goes with the cache directory.
+//
+// The data is not synced: a cache is not kept across a host crash.
+func writeFileAtomic(name string, data []byte, perm os.FileMode) (err error) {
+	f, err := os.CreateTemp(filepath.Dir(name), "."+filepath.Base(name)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err = f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err = f.Chmod(perm); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, name)
 }
 
 // Age returns the duration between the cache file modification time and now.
